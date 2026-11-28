@@ -30,7 +30,7 @@ npm run build
 npm run verify
 ```
 
-Builds the app, starts it against a fresh in-memory database with throwaway settings, and walks the admin and member flows in a real browser. It fails if any step fails, or if an admin page or server log reveals who drew whom. It replaces [docs/evidence/](docs/evidence/) with new screenshots (1280 and 390 wide) and two videos, [admin-flow.webm](docs/evidence/admin-flow.webm) and [member-flow.webm](docs/evidence/member-flow.webm).
+Builds the app, starts it against a fresh in-memory database with throwaway settings, and walks the admin and member flows in a real browser. It fails if any step fails, or if an admin page or server log reveals who drew whom. It writes screenshots (1280 and 390 wide) and two videos, `admin-flow.webm` and `member-flow.webm`, to `evidence/` (gitignored).
 
 It uses Chrome at `/usr/bin/google-chrome` (or `CHROME_PATH`). Without it, run `npx playwright install chromium`. Recording also needs `npx playwright install ffmpeg` once. `VERIFY_SKIP_BUILD=1` reuses the last build.
 

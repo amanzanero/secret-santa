@@ -1,5 +1,5 @@
 // End-to-end check in a real browser against a throwaway database. Writes screenshots and
-// videos to docs/evidence/. All people here are made up, and nothing real is configured.
+// videos to evidence/ (gitignored). All people here are made up, and nothing real is configured.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -9,7 +9,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import postgres from "postgres";
 
-const EVIDENCE = path.resolve("docs/evidence");
+const EVIDENCE = path.resolve("evidence");
 const SCREENS = path.join(EVIDENCE, "screens");
 const RAW_VIDEO = path.resolve("test-results/video");
 const DESKTOP = { width: 1280, height: 800 };
@@ -468,7 +468,7 @@ try {
   const videoBytes = videos.reduce((sum, v) => sum + statSync(path.join(EVIDENCE, `${v.name}.webm`)).size, 0);
   assert.ok(videoBytes < 8 * 1024 * 1024, `videos are too big: ${videoBytes} bytes`);
   log(`Saved ${shotNumber * 2} screenshots and ${videos.length} videos (${(videoBytes / 1024 / 1024).toFixed(1)} MB)`);
-  console.log("\nVerify passed. Evidence is in docs/evidence/.");
+  console.log("\nVerify passed. Evidence is in evidence/.");
 } catch (error) {
   console.error("\nVerify FAILED:", error);
   process.exitCode = 1;

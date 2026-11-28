@@ -4,6 +4,7 @@
 /build
 /coverage
 /test-results/
+/evidence/
 /.pglite/
 .DS_Store
 *.pem

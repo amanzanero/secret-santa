@@ -10,7 +10,7 @@ npm test            # draw rules, and services against in-memory Postgres with r
 npm run typecheck
 npm run lint
 npm run build
-npm run verify      # browser walkthrough; rewrites docs/evidence/
+npm run verify      # browser walkthrough; rewrites evidence/ (gitignored)
 ```
 
 ## Rules that must not break
