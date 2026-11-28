@@ -1,4 +1,5 @@
-// Fetches previews again for wishes that have a link but no preview, or a saved bot check.
+// Fetches previews again for wishes that have a link but no preview, a saved bot check,
+// or a title and no image (the first Amazon previews had a title but no picture).
 // Run by hand when preview fetching improves. Safe to run again. Prints counts only.
 import postgres from "postgres";
 // Node 22.18 and newer can import TypeScript directly.
@@ -23,7 +24,10 @@ try {
   const rows = await sql`
     select id, url, preview_title, preview_image, preview_site from wishlist_items where url is not null`;
   const stale = rows.filter(
-    (r) => (!r.preview_title && !r.preview_image && !r.preview_site) || isBotCheckTitle(r.preview_title),
+    (r) =>
+      (!r.preview_title && !r.preview_image && !r.preview_site) ||
+      isBotCheckTitle(r.preview_title) ||
+      !r.preview_image,
   );
   let found = 0;
   let cleared = 0;
