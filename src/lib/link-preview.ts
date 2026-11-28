@@ -80,7 +80,7 @@ export function checkUrl(value: string) {
   return isIP(host) && !isPublicAddress(host) ? null : url;
 }
 
-/** The hostname didn't resolve to a public address, so nobody else should be asked about it. */
+/** The hostname resolved to a non-public address, so nobody else should be asked about it. */
 class AddressError extends Error {}
 
 /**
@@ -89,7 +89,7 @@ class AddressError extends Error {}
  */
 const publicLookup: LookupFunction = (hostname, options, callback) => {
   lookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(new AddressError(error.message), "");
+    if (error) return callback(error, "");
     if (!addresses.length || !addresses.every((a) => isPublicAddress(a.address))) {
       return callback(new AddressError("Blocked address"), "");
     }
@@ -299,6 +299,25 @@ export function parseJinaPreview(body: string, pageUrl: string): LinkPreview | n
   return preview?.title || preview?.image ? preview : null;
 }
 
+/* ---------- Share links ---------- */
+
+/**
+ * Share links such as Branch.io's can carry their own preview in the query string. When
+ * `$og_title` or `$og_image_url` is there, that is the answer, even if it is rejected.
+ * Otherwise says which page to fetch: `$desktop_url` if it is a web address, else the link.
+ */
+export function readShareLink(link: string): { preview: LinkPreview | null } | { fetch: string } {
+  const url = checkUrl(link);
+  if (!url) return { fetch: link };
+  const title = url.searchParams.get("$og_title") || undefined;
+  const image = url.searchParams.get("$og_image_url") || undefined;
+  if (title || image) {
+    if (isChallenge([title])) return { preview: null };
+    return { preview: buildPreview({ titles: [title], images: [image], site: undefined }, url.href) };
+  }
+  return { fetch: checkUrl(url.searchParams.get("$desktop_url") ?? "")?.href ?? link };
+}
+
 /* ---------- Fetch ---------- */
 
 function request(url: URL, signal: AbortSignal, headers: Record<string, string> = HEADERS) {
@@ -374,9 +393,9 @@ async function fetchViaJina(target: URL) {
   const clean = new URL(target);
   clean.username = clean.password = clean.hash = "";
   const response = await request(new URL(`https://r.jina.ai/${clean.href}`), AbortSignal.timeout(JINA_TIMEOUT_MS), {
+    ...HEADERS,
     Accept: "application/json",
     "X-Return-Format": "json",
-    "Accept-Encoding": "gzip, deflate, br",
   });
   try {
     if (response.statusCode !== 200) return null;
@@ -388,10 +407,13 @@ async function fetchViaJina(target: URL) {
 
 /** Never throws. Any problem (blocked, bot check, timeout, not a web page) means no preview. */
 export async function fetchLinkPreview(url: string): Promise<LinkPreview | null> {
+  const shared = readShareLink(url);
+  // Read straight off the link, so it needs no network.
+  if ("preview" in shared) return shared.preview;
   // Lets the browser walkthrough run without touching the network.
   if (process.env.LINK_PREVIEWS === "off") return null;
   try {
-    const loaded = await load(url, AbortSignal.timeout(TIMEOUT_MS));
+    const loaded = await load(shared.fetch, AbortSignal.timeout(TIMEOUT_MS));
     if (loaded.preview) return loaded.preview;
     return loaded.askJina ? await fetchViaJina(loaded.askJina) : null;
   } catch {

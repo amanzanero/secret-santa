@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { lookup } from "node:dns";
+import type { IncomingMessage, RequestOptions } from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkUrl,
   fetchLinkPreview,
@@ -6,7 +10,14 @@ import {
   isPublicAddress,
   parseJinaPreview,
   parsePreview,
+  readShareLink,
 } from "./link-preview";
+
+// Calls through to the real lookup unless a test says otherwise.
+vi.mock("node:dns", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:dns")>();
+  return { ...actual, lookup: vi.fn(actual.lookup) };
+});
 
 const PAGE = "https://shop.example.com/items/socks?ref=1";
 const parse = (head: string) => parsePreview(`<!doctype html><html><head>${head}</head><body></body></html>`, PAGE);
@@ -190,6 +201,47 @@ describe("parseJinaPreview", () => {
   });
 });
 
+describe("share links", () => {
+  const BRANCH =
+    "https://abercrombie.app.link?$deeplink_path=product%2Fcollection%2F708836%2Fkic%2FKIC%5F122%2D6382%2D01459%2D906&$desktop_url=https%3A%2F%2Fwww.abercrombie.com%2Fshop%2Fus%2Fp%2Fessential%2Dpopover%2D20%2Dhoodie%2D63459319%3Fofp%3Dtrue&$og_image_url=https%3A%2F%2Fimg.abercrombie.com%2Fis%2Fimage%2Fanf%2FKIC%5F122%2D6382%2D01459%2D906%5Fprod1%3Fpolicy%3Dproduct%2Dsmall&$og_title=Essential%20Popover%202.0%20Hoodie";
+  const share = (params: Record<string, string>) => `https://shop.app.link/?${new URLSearchParams(params)}`;
+  const desktop = "https://www.example.com/p/hoodie?ofp=true";
+
+  // These links answer from their own query string, so nothing touches the network.
+  it("previews a Branch link from its $og_ params", async () => {
+    expect(await fetchLinkPreview(BRANCH)).toEqual({
+      title: "Essential Popover 2.0 Hoodie",
+      image: "https://img.abercrombie.com/is/image/anf/KIC_122-6382-01459-906_prod1?policy=product-small",
+      site: null,
+    });
+  });
+
+  it("drops an image that isn't a web address", () => {
+    for (const $og_image_url of ["javascript:alert(1)", "data:image/png;base64,AAAA"]) {
+      expect(readShareLink(share({ $og_title: "Hoodie", $og_image_url }))).toEqual({
+        preview: { title: "Hoodie", image: null, site: null },
+      });
+      expect(readShareLink(share({ $og_image_url, $desktop_url: desktop }))).toEqual({ preview: null });
+    }
+  });
+
+  it("rejects a bot-check title", () => {
+    const link = share({ $og_title: "Client Challenge", $og_image_url: "https://img.example.com/a.jpg" });
+    expect(readShareLink(link)).toEqual({ preview: null });
+  });
+
+  it("fetches $desktop_url only when the $og_ params are missing", () => {
+    expect(readShareLink(share({ $desktop_url: desktop }))).toEqual({ fetch: desktop });
+    expect(readShareLink(share({ $desktop_url: desktop, $og_title: "Hoodie" }))).toHaveProperty("preview");
+  });
+
+  it("otherwise fetches the link itself", () => {
+    for (const link of [PAGE, share({ $desktop_url: "myapp://item/1" }), share({ $desktop_url: "http://127.0.0.1/" })]) {
+      expect(readShareLink(link)).toEqual({ fetch: link });
+    }
+  });
+});
+
 describe("address guard", () => {
   it.each([
     "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "127.0.0.1", "169.254.169.254",
@@ -216,5 +268,89 @@ describe("address guard", () => {
   it("gives no preview, without throwing, for a blocked address or hostname", async () => {
     expect(await fetchLinkPreview("http://127.0.0.1:1/")).toBeNull();
     expect(await fetchLinkPreview("http://localhost:1/")).toBeNull();
+  });
+});
+
+describe("Jina fallback", () => {
+  const PRODUCT =
+    "https://www.abercrombie.com/shop/us/p/essential-full-zip-hoodie-63577819?categoryId=6570709&faceout=model&seq=16&afsource=social+proofing&gridProductPosition=17";
+  const preview = {
+    title: "Men's Essential Full-Zip Hoodie | Men's Tops | Abercrombie.com",
+    image: "https://img.abercrombie.com/is/image/anf/KIC_122-6351-00204-420_prod1?policy=product-medium&wid=350&hei=438",
+    site: "Abercrombie.com",
+  };
+  const metadata = { "og:title": preview.title, "og:image": preview.image, "og:site_name": preview.site };
+  const jinaReply = JSON.stringify({ code: 200, data: { httpStatus: 200, metadata } });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(lookup).mockReset();
+  });
+
+  const respond = (type: string, body: string, callback: (response: IncomingMessage) => void) => {
+    const response = Object.assign(Readable.from([Buffer.from(body)]), { statusCode: 200, headers: { "content-type": type } });
+    callback(response as unknown as IncomingMessage);
+  };
+
+  /** Answers for r.jina.ai, and for the shop too if given a page. Otherwise runs the request's DNS lookup and fails without connecting. */
+  function mockGet(shopPage?: string) {
+    return vi.spyOn(https, "get").mockImplementation(((url: URL, options: RequestOptions, callback: (r: IncomingMessage) => void) => {
+      const req: { on: (event: string, handler: (e: Error) => void) => unknown; _onError?: (e: Error) => void } = {
+        on(event, handler) {
+          if (event === "error") this._onError = handler;
+          return this;
+        },
+      };
+      if (url.hostname === "r.jina.ai") respond("application/json", jinaReply, callback);
+      else if (shopPage) respond("text/html; charset=utf-8", shopPage, callback);
+      else {
+        // Use the same lookup the request would have used, then stop. Never open a socket.
+        const lookupFn = options.lookup;
+        if (!lookupFn) {
+          process.nextTick(() => req._onError?.(new Error("missing lookup")));
+        } else {
+          lookupFn(url.hostname, { all: true }, (error) => {
+            process.nextTick(() => req._onError?.(error ?? new Error("mocked shop should not connect")));
+          });
+        }
+      }
+      return req;
+    }) as unknown as typeof https.get);
+  }
+
+  /** Makes the next DNS lookup fail, or resolve to `address`. */
+  const mockLookup = (error: Error | null, address?: string) =>
+    vi.mocked(lookup).mockImplementationOnce(((_: string, __: object, callback: (e: Error | null, a: object[]) => void) => {
+      process.nextTick(callback, error, address ? [{ address, family: 4 }] : []);
+    }) as unknown as typeof lookup);
+
+  const requested = (get: ReturnType<typeof mockGet>) => get.mock.calls.map(([url]) => String(url));
+
+  it("asks Jina when a product page answers with a bot check", async () => {
+    const get = mockGet("<!doctype html><html><head><title>Client Challenge</title></head><body></body></html>");
+    expect(await fetchLinkPreview(PRODUCT)).toEqual(preview);
+    expect(requested(get)).toEqual([PRODUCT, `https://r.jina.ai/${PRODUCT}`]);
+    const direct = get.mock.calls[0][1] as RequestOptions;
+    expect(get.mock.calls[1][1]).toMatchObject({
+      headers: {
+        "User-Agent": (direct.headers as Record<string, string>)["User-Agent"],
+        Accept: "application/json",
+        "X-Return-Format": "json",
+        "Accept-Encoding": "gzip, deflate, br",
+      },
+    });
+  });
+
+  it("asks Jina when our DNS lookup fails", async () => {
+    const get = mockGet();
+    mockLookup(Object.assign(new Error("getaddrinfo EAI_AGAIN www.abercrombie.com"), { code: "EAI_AGAIN" }));
+    expect(await fetchLinkPreview(PRODUCT)).toEqual(preview);
+    expect(requested(get)).toEqual([PRODUCT, `https://r.jina.ai/${PRODUCT}`]);
+  });
+
+  it("never sends Jina a host that resolves to a private address", async () => {
+    const get = mockGet();
+    mockLookup(null, "10.0.0.1");
+    expect(await fetchLinkPreview(PRODUCT)).toBeNull();
+    expect(requested(get)).toEqual([PRODUCT]);
   });
 });
