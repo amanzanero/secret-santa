@@ -37,6 +37,7 @@ const env = {
   SESSION_SECRET: randomBytes(32).toString("hex"),
   SITE_URL: BASE,
   SEED_DEMO: "1",
+  LINK_PREVIEWS: "off", // Wishlist links must not reach the network from here.
   NEXT_TELEMETRY_DISABLED: "1",
 };
 

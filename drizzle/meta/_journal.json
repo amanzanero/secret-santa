@@ -8,6 +8,13 @@
       "when": 1795835737257,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795845945519,
+      "tag": "0001_abnormal_warpath",
+      "breakpoints": true
     }
   ]
 }

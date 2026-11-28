@@ -1,11 +1,15 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { assignments } from "@/db/schema";
+import { fetchLinkPreview } from "@/lib/link-preview";
 import { createTestDb } from "@/test/db";
 import * as admin from "./admin";
 import type { Db } from "./common";
 import * as member from "./member";
+
+// No test may reach the real internet.
+vi.mock("@/lib/link-preview", () => ({ fetchLinkPreview: vi.fn(async () => null) }));
 
 let db: Db;
 let groupId: string;
@@ -87,6 +91,60 @@ describe("members and links", () => {
     await expect(member.saveWish(db, wren, null, { title: "x", url: "javascript:alert(1)", note: "" })).rejects.toThrow(
       "web address",
     );
+  });
+});
+
+describe("link previews", () => {
+  const fetched = vi.mocked(fetchLinkPreview);
+  const socks = { title: "Warm socks", image: "https://example.com/socks.jpg", site: "Sock Shop" };
+
+  beforeEach(() => {
+    fetched.mockReset();
+    fetched.mockResolvedValue(null);
+  });
+
+  it("saves the wish without a preview, then tries again on the next edit", async () => {
+    const wren = await tokenOf("Wren");
+    const list = async () => (await member.getMemberView(db, wren))!.wishlist;
+    const input = { title: "Socks", url: "https://example.com/socks", note: "" };
+    await member.saveWish(db, wren, null, input);
+    const [wish] = await list();
+    expect(wish).toMatchObject({ title: "Socks", previewTitle: null, previewImage: null, previewSite: null });
+
+    fetched.mockResolvedValue(socks);
+    await member.saveWish(db, wren, wish.id, input);
+    expect((await list())[0]).toMatchObject({ previewTitle: socks.title, previewImage: socks.image, previewSite: socks.site });
+  });
+
+  it("fetches again only for a new link, and clears the old preview", async () => {
+    const wren = await tokenOf("Wren");
+    const list = async () => (await member.getMemberView(db, wren))!.wishlist;
+    const input = { title: "Socks", url: "https://example.com/socks", note: "" };
+    fetched.mockResolvedValueOnce(socks);
+    await member.saveWish(db, wren, null, input);
+    const [{ id }] = await list();
+
+    await member.saveWish(db, wren, id, { ...input, note: "Size medium" });
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect((await list())[0]).toMatchObject({ note: "Size medium", previewTitle: socks.title });
+
+    await member.saveWish(db, wren, id, { ...input, url: "https://example.com/other" });
+    expect(fetched).toHaveBeenLastCalledWith("https://example.com/other");
+    expect((await list())[0]).toMatchObject({ previewTitle: null, previewImage: null, previewSite: null });
+
+    fetched.mockResolvedValueOnce(socks);
+    await member.saveWish(db, wren, id, input);
+    await member.saveWish(db, wren, id, { ...input, url: "" });
+    expect((await list())[0]).toMatchObject({ url: null, previewTitle: null, previewImage: null, previewSite: null });
+    expect(fetched).toHaveBeenCalledTimes(3);
+  });
+
+  it("doesn't fetch for someone else's wish", async () => {
+    await member.saveWish(db, await tokenOf("Wren"), null, { title: "Socks", url: "", note: "" });
+    const [wish] = (await member.getMemberView(db, await tokenOf("Wren")))!.wishlist;
+    const input = { title: "Mine", url: "https://example.com", note: "" };
+    await expect(member.saveWish(db, await tokenOf("Ash"), wish.id, input)).rejects.toThrow("already removed");
+    expect(fetched).not.toHaveBeenCalled();
   });
 });
 
