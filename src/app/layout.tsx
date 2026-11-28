@@ -11,13 +11,16 @@ const courier = Courier_Prime({ variable: "--font-courier-prime", subsets: ["lat
 // One generic link preview for every page. Don't add per-member or per-group metadata: it would
 // put names into chat previews. The images come from opengraph-image, twitter-image and apple-icon.
 export async function generateMetadata(): Promise<Metadata> {
+  const base = await siteUrl();
   return {
     // Preview fetchers need absolute image URLs.
-    metadataBase: new URL(await siteUrl()),
+    metadataBase: new URL(base),
     title: SITE_NAME,
     description: TAGLINE,
     openGraph: { siteName: SITE_NAME, type: "website", title: SITE_NAME, description: TAGLINE },
     twitter: { card: "summary_large_image", title: SITE_NAME, description: TAGLINE },
+    // Next leaves file-convention icon hrefs root-relative unless we set them here.
+    icons: { apple: `${base}/apple-icon` },
     robots: { index: false, follow: false },
   };
 }
