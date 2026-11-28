@@ -46,3 +46,4 @@ It uses Chrome at `/usr/bin/google-chrome` (or `CHROME_PATH`). Without it, run `
 - Variables: `DATABASE_URL`, `SESSION_SECRET` (`openssl rand -hex 32`), `HOST_PASSPHRASE`, `SITE_URL` (the public address, used in member links). See [.env.example](.env.example).
 - Pre-deploy command: `node scripts/migrate.mjs && node scripts/seed.mjs`. The seed does nothing unless `SEED_DEMO=1`, so don't set that in production.
 - Health check path: `/api/health`.
+- Link previews: when a shop blocks the server, the link is sent to [Jina Reader](https://r.jina.ai), a third party. After preview fetching changes, run `node scripts/backfill-previews.mjs` once by hand to fill in missing, bot-check, and title-only (no image) previews. `LINK_PREVIEWS=off` turns off all preview requests.

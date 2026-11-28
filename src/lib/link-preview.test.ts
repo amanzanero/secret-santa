@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { checkUrl, fetchLinkPreview, isPublicAddress, parsePreview } from "./link-preview";
+import {
+  checkUrl,
+  fetchLinkPreview,
+  isBotCheckTitle,
+  isPublicAddress,
+  parseJinaPreview,
+  parsePreview,
+} from "./link-preview";
 
 const PAGE = "https://shop.example.com/items/socks?ref=1";
 const parse = (head: string) => parsePreview(`<!doctype html><html><head>${head}</head><body></body></html>`, PAGE);
@@ -62,11 +69,124 @@ describe("parsePreview", () => {
   });
 
   it("stays fast on a large broken page", () => {
-    for (const piece of ["<meta ", '<meta a="', "<!--", "<script ", "<title>", "<a '"]) {
+    const body = ['data-old-hires="https://', 'data-a-dynamic-image="{', '"hiRes": "https://', 'id="productTitle" '];
+    for (const piece of ["<meta ", '<meta a="', "<!--", "<script ", "<title>", "<a '", ...body]) {
       const started = Date.now();
       parsePreview(piece.repeat(Math.ceil(1_048_576 / piece.length)), PAGE);
       expect(Date.now() - started).toBeLessThan(2000);
     }
+  });
+});
+
+const AMAZON = "https://www.amazon.com/dp/B0EXAMPLE1";
+const IMG = "https://m.media-amazon.com/images/I";
+
+/** A trimmed Amazon product page: no preview tags, everything useful is in the body. */
+const amazonPage = (body: string, title = "Amazon.com: Sport Loop - Black - Regular : Cell Phones &amp; Accessories") =>
+  `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>
+    <img src="//fls-na.amazon.com/1/batch/1/OP/uedata">
+    ${body}
+  </body></html>`;
+
+const OLD_HIRES = `<img id="landingImage" src="${IMG}/a._AC_SX342_.jpg" data-old-hires="${IMG}/a._AC_SL1500_.jpg"
+  onload="if (this.width > 1) {}">`;
+const DYNAMIC = `<img id="landingImage" data-old-hires="" data-a-dynamic-image="{&quot;${IMG}/b._AC_SX342_.jpg&quot;:[342,342],&quot;${IMG}/b._AC_SX679_.jpg&quot;:[679,679],&quot;${IMG}/b._AC_SX385_.jpg&quot;:[385,385]}">`;
+const HIRES = `<script>var data = {"colorImages":[{"hiRes":null},{"hiRes":"${IMG}/c._AC_SL1500_.jpg"}]};</script>`;
+
+describe("Amazon pages", () => {
+  it("cleans the title", () => {
+    expect(parsePreview(amazonPage(""), AMAZON)).toEqual({ title: "Sport Loop - Black - Regular", image: null, site: null });
+    expect(parsePreview(amazonPage("", "Amazon.com : Mug: Large : Home &amp; Kitchen"), AMAZON)!.title).toBe("Mug: Large");
+    expect(parsePreview(amazonPage("", "Amazon Echo Dot (3rd Gen)"), AMAZON)!.title).toBe("Amazon Echo Dot (3rd Gen)");
+    // The department goes before the length cap.
+    const long = "x".repeat(195);
+    expect(parsePreview(amazonPage("", `Amazon.com: ${long} : Electronics`), AMAZON)!.title).toBe(long);
+  });
+
+  it.each([
+    ["data-old-hires", OLD_HIRES + DYNAMIC + HIRES, `${IMG}/a._AC_SL1500_.jpg`],
+    ["the largest data-a-dynamic-image", DYNAMIC + HIRES, `${IMG}/b._AC_SX679_.jpg`],
+    ["hiRes in a script", HIRES, `${IMG}/c._AC_SL1500_.jpg`],
+  ])("takes the image from %s", (_, body, image) => {
+    expect(parsePreview(amazonPage(body), AMAZON)!.image).toBe(image);
+  });
+
+  it("skips tracking pixels, other schemes and broken data", () => {
+    const body = `<img data-old-hires="https://fls-na.amazon.com/1/uedata.gif"><img data-a-dynamic-image="{broken">`;
+    expect(parsePreview(amazonPage(body + HIRES), AMAZON)!.image).toBe(`${IMG}/c._AC_SL1500_.jpg`);
+    const script = `<img data-a-dynamic-image="{&quot;javascript:alert(1)&quot;:[9,9]}">`;
+    expect(parsePreview(amazonPage(script), AMAZON)!.image).toBeNull();
+  });
+
+  it("falls back to #productTitle when the page title is generic", () => {
+    const body = `<span id="productTitle" class="a-size-large">   Wool socks   </span>`;
+    expect(parsePreview(amazonPage(body, "Amazon.com"), AMAZON)!.title).toBe("Wool socks");
+  });
+});
+
+describe("JSON-LD", () => {
+  const ld = (data: unknown) => `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+  const mug = { title: "Camp mug", image: "https://shop.example.com/mug.jpg", site: null };
+
+  it.each([
+    ["an object with a string image", { "@type": "Product", name: "Camp mug", image: "/mug.jpg" }],
+    ["a list with an image list", [{ "@type": "WebSite" }, { "@type": ["Product"], name: "Camp mug", image: ["/mug.jpg"] }]],
+    ["an @graph with an image object", { "@graph": [{ "@type": "Product", name: "Camp mug", image: { url: "/mug.jpg" } }] }],
+  ])("reads a Product from %s", (_, data) => {
+    expect(parsePreview(`<head><title>Shop | Mugs</title></head><body>${ld(data)}</body>`, PAGE)).toEqual(mug);
+  });
+
+  it("ignores broken blocks and other types", () => {
+    const html = `<head><title>Shop</title><script type="application/ld+json">{nope</script>
+      ${ld({ "@type": "Organization", name: "Acme", image: "/logo.png" })}${ld(null)}</head>`;
+    expect(parsePreview(html, PAGE)).toEqual({ title: "Shop", image: null, site: null });
+  });
+});
+
+describe("bot checks", () => {
+  const titles = [
+    "Client Challenge", "Just a moment...", "Just a moment…", "ACCESS DENIED", "Access Denied.",
+    "Attention Required! | Cloudflare", "Robot Check", "Are you a robot?", "CAPTCHA", "Amazon.com: Robot Check",
+  ];
+
+  it.each([...titles, "Amazon.com", "amazon.com."])("rejects %s", (title) => {
+    expect(isBotCheckTitle(title)).toBe(true);
+    expect(parse(`<title>${title}</title><meta property="og:site_name" content="Shop">`)).toBeNull();
+  });
+
+  it.each(titles)("rejects %s even with a picture", (title) => {
+    expect(parse(`<title>${title}</title><meta property="og:image" content="/a.jpg">`)).toBeNull();
+  });
+
+  it("keeps real products that mention those words", () => {
+    for (const title of ["Robot Check Mate board game", "Just a Moment candle", "Amazon Echo Dot (3rd Gen)"]) {
+      expect(isBotCheckTitle(title)).toBe(false);
+    }
+    expect(isBotCheckTitle(null)).toBe(false);
+  });
+});
+
+describe("parseJinaPreview", () => {
+  const reply = (data: object) => parseJinaPreview(JSON.stringify({ code: 200, data }), PAGE);
+
+  it("reads the metadata", () => {
+    const metadata = { "og:title": "Waffle Hoodie", "og:image": "https://img.example.com/h?wid=350&hei=438", "og:site_name": "Shop" };
+    expect(reply({ httpStatus: 200, metadata })).toEqual({
+      title: "Waffle Hoodie",
+      image: "https://img.example.com/h?wid=350&hei=438",
+      site: "Shop",
+    });
+    expect(reply({ metadata: { title: "Amazon.com: Chips : Grocery" } })!.title).toBe("Chips");
+  });
+
+  it("returns null for bot checks, shop errors and empty or broken replies", () => {
+    expect(reply({ metadata: { title: "Client Challenge", "og:image": "/a.jpg" } })).toBeNull();
+    expect(reply({ metadata: { title: "Amazon.com" } })).toBeNull();
+    expect(reply({ httpStatus: 404, metadata: { title: "Page Not Found" } })).toBeNull();
+    expect(reply({ warning: "Target URL returned error 403: Forbidden", metadata: { title: "Shop" } })).toBeNull();
+    expect(reply({ metadata: { "og:site_name": "Shop" } })).toBeNull();
+    expect(reply({})).toBeNull();
+    expect(parseJinaPreview("<html>", PAGE)).toBeNull();
   });
 });
 

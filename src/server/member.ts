@@ -4,7 +4,7 @@
  */
 import { and, asc, count, eq } from "drizzle-orm";
 import { assignments, groups, members, wishlistItems } from "@/db/schema";
-import { fetchLinkPreview } from "@/lib/link-preview";
+import { fetchLinkPreview, isBotCheckTitle } from "@/lib/link-preview";
 import { cleanText, isUuid, lockGroup, UserError, type Db } from "./common";
 
 export const MAX_WISHES = 20;
@@ -20,8 +20,8 @@ async function findByToken(db: Db, token: string) {
   return row ?? null;
 }
 
-function wishlistOf(db: Db, memberId: string) {
-  return db
+async function wishlistOf(db: Db, memberId: string) {
+  const rows = await db
     .select({
       id: wishlistItems.id,
       title: wishlistItems.title,
@@ -34,6 +34,10 @@ function wishlistOf(db: Db, memberId: string) {
     .from(wishlistItems)
     .where(eq(wishlistItems.memberId, memberId))
     .orderBy(asc(wishlistItems.createdAt), asc(wishlistItems.id));
+  // Bot-check previews saved by earlier versions show as a plain link.
+  return rows.map((wish) =>
+    isBotCheckTitle(wish.previewTitle) ? { ...wish, previewTitle: null, previewImage: null, previewSite: null } : wish,
+  );
 }
 
 export type Wish = Awaited<ReturnType<typeof wishlistOf>>[number];
@@ -125,10 +129,14 @@ export async function saveWish(db: Db, token: string, id: string | null, input: 
     const mine = and(eq(wishlistItems.id, id), eq(wishlistItems.memberId, memberId));
     const [old] = isUuid(id) ? await db.select().from(wishlistItems).where(mine) : [];
     if (!old) throw new UserError("That wish was already removed.");
-    const keep = old.url === values.url && (old.previewTitle || old.previewImage || old.previewSite);
+    const fresh = await previewColumns(values.url);
+    // Always fetch again, but a bad fetch of the same link mustn't wipe out a good preview.
+    const worse =
+      (!fresh.previewTitle && !fresh.previewImage && !fresh.previewSite) || (old.previewImage && !fresh.previewImage);
+    const keep = worse && old.url === values.url && !isBotCheckTitle(old.previewTitle);
     const updated = await db
       .update(wishlistItems)
-      .set(keep ? values : { ...values, ...(await previewColumns(values.url)) })
+      .set(keep ? values : { ...values, ...fresh })
       .where(mine)
       .returning({ id: wishlistItems.id });
     if (!updated.length) throw new UserError("That wish was already removed.");
