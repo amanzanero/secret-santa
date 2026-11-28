@@ -80,7 +80,7 @@ export function checkUrl(value: string) {
   return isIP(host) && !isPublicAddress(host) ? null : url;
 }
 
-/** The hostname didn't resolve to a public address, so nobody else should be asked about it. */
+/** The hostname resolved to a non-public address, so nobody else should be asked about it. */
 class AddressError extends Error {}
 
 /**
@@ -89,7 +89,7 @@ class AddressError extends Error {}
  */
 const publicLookup: LookupFunction = (hostname, options, callback) => {
   lookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(new AddressError(error.message), "");
+    if (error) return callback(error, "");
     if (!addresses.length || !addresses.every((a) => isPublicAddress(a.address))) {
       return callback(new AddressError("Blocked address"), "");
     }
@@ -393,9 +393,9 @@ async function fetchViaJina(target: URL) {
   const clean = new URL(target);
   clean.username = clean.password = clean.hash = "";
   const response = await request(new URL(`https://r.jina.ai/${clean.href}`), AbortSignal.timeout(JINA_TIMEOUT_MS), {
+    ...HEADERS,
     Accept: "application/json",
     "X-Return-Format": "json",
-    "Accept-Encoding": "gzip, deflate, br",
   });
   try {
     if (response.statusCode !== 200) return null;
