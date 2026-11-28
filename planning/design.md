@@ -3,12 +3,14 @@
 Signed off by Andrew on 2026-11-27.
 
 ## Source of truth
-The approved look lives on the [v1 designs](https://www.figma.com/design/VHpp8YKuNGorKFYOA70DRF/Secret-Santa?node-id=8-2) page, in these three frames only:
+The [v1 designs](https://www.figma.com/design/VHpp8YKuNGorKFYOA70DRF/Secret-Santa?node-id=8-2) page is the reference for screens and flows: use every desktop and mobile screen and component on that page.
+
+The three **Winter /** frames set the visual style:
 - **Winter / 1 Member page, sealed**
 - **Winter / 2 Member page, revealed**
 - **Winter / 3 Admin group page**
 
-Other frames on that page are older exploration, not the target.
+Where older frames differ in color or type, follow the Winter frames and the tokens in this doc.
 
 ## Vibe
 Cozy and handmade, winter. Snowy paper, handwritten headings, gift-tag and wax-seal details. Must not look like `thanksgiving-rsvp` (no kraft/brown/warm-red palette, no shared fonts).
