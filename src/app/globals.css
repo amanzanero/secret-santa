@@ -59,6 +59,22 @@
     outline: 3px solid var(--color-midnight);
     outline-offset: 3px;
   }
+
+  /* iOS Safari gives native date inputs an intrinsic width that can overflow their container. */
+  input[type="date"] {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    appearance: none;
+    text-align: left;
+    padding-block: 0.5rem; /* display: block top-aligns the value in WebKit; this centres it */
+  }
+
+  /* iOS centres the value, and an empty one has no height of its own. */
+  input[type="date"]::-webkit-date-and-time-value {
+    min-height: 1.5em;
+    text-align: left;
+  }
 }
 
 /* Gift tag: pointed on the left, with a punched hole and a loop of twine. */
