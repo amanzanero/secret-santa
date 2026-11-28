@@ -6,6 +6,7 @@ import {
   isPublicAddress,
   parseJinaPreview,
   parsePreview,
+  readShareLink,
 } from "./link-preview";
 
 const PAGE = "https://shop.example.com/items/socks?ref=1";
@@ -187,6 +188,47 @@ describe("parseJinaPreview", () => {
     expect(reply({ metadata: { "og:site_name": "Shop" } })).toBeNull();
     expect(reply({})).toBeNull();
     expect(parseJinaPreview("<html>", PAGE)).toBeNull();
+  });
+});
+
+describe("share links", () => {
+  const BRANCH =
+    "https://abercrombie.app.link?$deeplink_path=product%2Fcollection%2F708836%2Fkic%2FKIC%5F122%2D6382%2D01459%2D906&$desktop_url=https%3A%2F%2Fwww.abercrombie.com%2Fshop%2Fus%2Fp%2Fessential%2Dpopover%2D20%2Dhoodie%2D63459319%3Fofp%3Dtrue&$og_image_url=https%3A%2F%2Fimg.abercrombie.com%2Fis%2Fimage%2Fanf%2FKIC%5F122%2D6382%2D01459%2D906%5Fprod1%3Fpolicy%3Dproduct%2Dsmall&$og_title=Essential%20Popover%202.0%20Hoodie";
+  const share = (params: Record<string, string>) => `https://shop.app.link/?${new URLSearchParams(params)}`;
+  const desktop = "https://www.example.com/p/hoodie?ofp=true";
+
+  // These links answer from their own query string, so nothing touches the network.
+  it("previews a Branch link from its $og_ params", async () => {
+    expect(await fetchLinkPreview(BRANCH)).toEqual({
+      title: "Essential Popover 2.0 Hoodie",
+      image: "https://img.abercrombie.com/is/image/anf/KIC_122-6382-01459-906_prod1?policy=product-small",
+      site: null,
+    });
+  });
+
+  it("drops an image that isn't a web address", () => {
+    for (const $og_image_url of ["javascript:alert(1)", "data:image/png;base64,AAAA"]) {
+      expect(readShareLink(share({ $og_title: "Hoodie", $og_image_url }))).toEqual({
+        preview: { title: "Hoodie", image: null, site: null },
+      });
+      expect(readShareLink(share({ $og_image_url, $desktop_url: desktop }))).toEqual({ preview: null });
+    }
+  });
+
+  it("rejects a bot-check title", () => {
+    const link = share({ $og_title: "Client Challenge", $og_image_url: "https://img.example.com/a.jpg" });
+    expect(readShareLink(link)).toEqual({ preview: null });
+  });
+
+  it("fetches $desktop_url only when the $og_ params are missing", () => {
+    expect(readShareLink(share({ $desktop_url: desktop }))).toEqual({ fetch: desktop });
+    expect(readShareLink(share({ $desktop_url: desktop, $og_title: "Hoodie" }))).toHaveProperty("preview");
+  });
+
+  it("otherwise fetches the link itself", () => {
+    for (const link of [PAGE, share({ $desktop_url: "myapp://item/1" }), share({ $desktop_url: "http://127.0.0.1/" })]) {
+      expect(readShareLink(link)).toEqual({ fetch: link });
+    }
   });
 });
 
