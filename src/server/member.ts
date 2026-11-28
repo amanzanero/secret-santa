@@ -4,6 +4,7 @@
  */
 import { and, asc, count, eq } from "drizzle-orm";
 import { assignments, groups, members, wishlistItems } from "@/db/schema";
+import { fetchLinkPreview } from "@/lib/link-preview";
 import { cleanText, isUuid, lockGroup, UserError, type Db } from "./common";
 
 export const MAX_WISHES = 20;
@@ -21,7 +22,15 @@ async function findByToken(db: Db, token: string) {
 
 function wishlistOf(db: Db, memberId: string) {
   return db
-    .select({ id: wishlistItems.id, title: wishlistItems.title, url: wishlistItems.url, note: wishlistItems.note })
+    .select({
+      id: wishlistItems.id,
+      title: wishlistItems.title,
+      url: wishlistItems.url,
+      note: wishlistItems.note,
+      previewTitle: wishlistItems.previewTitle,
+      previewImage: wishlistItems.previewImage,
+      previewSite: wishlistItems.previewSite,
+    })
     .from(wishlistItems)
     .where(eq(wishlistItems.memberId, memberId))
     .orderBy(asc(wishlistItems.createdAt), asc(wishlistItems.id));
@@ -95,26 +104,40 @@ function cleanWish(input: WishInput) {
   return { title, url, note };
 }
 
+/** The preview columns for a link. All empty when there's no link or the page can't be read. */
+async function previewColumns(url: string | null) {
+  const preview = url ? await fetchLinkPreview(url) : null;
+  return {
+    previewTitle: preview?.title ?? null,
+    previewImage: preview?.image ?? null,
+    previewSite: preview?.site ?? null,
+  };
+}
+
 /** Adds a wish, or edits it when `id` is given. Only ever touches the link owner's list. */
 export async function saveWish(db: Db, token: string, id: string | null, input: WishInput) {
   const found = await findByToken(db, token);
   if (!found) throw new UserError(BAD_LINK);
   const values = cleanWish(input);
   const memberId = found.member.id;
+  // The preview fetch can take seconds, so it must stay outside any transaction or lock.
   if (id) {
-    const updated = isUuid(id)
-      ? await db
-          .update(wishlistItems)
-          .set(values)
-          .where(and(eq(wishlistItems.id, id), eq(wishlistItems.memberId, memberId)))
-          .returning({ id: wishlistItems.id })
-      : [];
+    const mine = and(eq(wishlistItems.id, id), eq(wishlistItems.memberId, memberId));
+    const [old] = isUuid(id) ? await db.select().from(wishlistItems).where(mine) : [];
+    if (!old) throw new UserError("That wish was already removed.");
+    const keep = old.url === values.url && (old.previewTitle || old.previewImage || old.previewSite);
+    const updated = await db
+      .update(wishlistItems)
+      .set(keep ? values : { ...values, ...(await previewColumns(values.url)) })
+      .where(mine)
+      .returning({ id: wishlistItems.id });
     if (!updated.length) throw new UserError("That wish was already removed.");
     return;
   }
+  const preview = await previewColumns(values.url);
   const [{ n }] = await db.select({ n: count() }).from(wishlistItems).where(eq(wishlistItems.memberId, memberId));
   if (n >= MAX_WISHES) throw new UserError(`A wishlist can hold ${MAX_WISHES} things. Delete one first.`);
-  await db.insert(wishlistItems).values({ ...values, memberId });
+  await db.insert(wishlistItems).values({ ...values, ...preview, memberId });
 }
 
 export async function deleteWish(db: Db, token: string, id: string) {

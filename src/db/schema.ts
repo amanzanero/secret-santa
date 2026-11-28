@@ -70,6 +70,10 @@ export const wishlistItems = pgTable(
     title: text("title").notNull(),
     url: text("url"),
     note: text("note"),
+    /** Link preview, read from the page once when the wish is saved. */
+    previewTitle: text("preview_title"),
+    previewImage: text("preview_image"),
+    previewSite: text("preview_site"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("wishlist_member_idx").on(t.memberId)],
