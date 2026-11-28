@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+/* Tokens from planning/design.md */
+@theme {
+  --color-paper: #f2f7f8;
+  --color-midnight: #14264a;
+  --color-midnight-soft: #42537a;
+  --color-sage-frost: #dceae2;
+  --color-sage-mid: #c7ddd1;
+  --color-sage-deep: #466b5d;
+  --color-silver: #b7c3cf;
+  --color-silver-frost: #e5ebf1;
+  --color-snow: #c2d2e1;
+  --color-berry: #c80f3f;
+  --color-surface: #ffffff;
+  --color-on-dark: #f5fafc;
+
+  --shadow-card: 0 1px 0 var(--color-silver), 0 10px 24px -16px rgb(20 38 74 / 0.35);
+}
+
+@theme inline {
+  --font-sans: var(--font-nunito), system-ui, sans-serif;
+  --font-hand: var(--font-caveat), cursive;
+  --font-label: var(--font-courier-prime), monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-paper);
+    color: var(--color-midnight);
+    font-size: 106.25%;
+  }
+
+  /* Snow paper: scattered flakes over a faint paper grain. */
+  body {
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    background-image:
+      radial-gradient(circle at 20px 30px, var(--color-snow) 0 2.5px, transparent 3.5px),
+      radial-gradient(circle at 130px 80px, var(--color-surface) 0 4px, transparent 5px),
+      radial-gradient(circle at 70px 160px, var(--color-snow) 0 1.5px, transparent 2.5px),
+      radial-gradient(circle at 190px 210px, var(--color-surface) 0 3px, transparent 4px),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .08 0 0 0 0 .15 0 0 0 0 .29 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size:
+      230px 230px,
+      170px 190px,
+      150px 210px,
+      260px 280px,
+      160px 160px;
+  }
+
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-midnight);
+    outline-offset: 3px;
+  }
+}
+
+/* Gift tag: pointed on the left, with a punched hole and a loop of twine. */
+.gift-tag {
+  filter: drop-shadow(0 8px 10px rgb(20 38 74 / 0.18));
+}
+.gift-tag-body {
+  clip-path: polygon(44px 0, 100% 0, 100% 100%, 44px 100%, 0 50%);
+}
+
+/* Wax seal: an uneven blob with a pressed inner ring. */
+.wax {
+  border-radius: 48% 52% 46% 54% / 53% 47% 53% 47%;
+  background: radial-gradient(circle at 35% 30%, #e23561, var(--color-berry) 45%, #8e0a2c);
+  box-shadow:
+    0 6px 14px -4px rgb(20 38 74 / 0.5),
+    inset 0 -4px 8px rgb(0 0 0 / 0.25),
+    inset 0 3px 5px rgb(255 255 255 / 0.3);
+}
+
+@keyframes unseal {
+  from {
+    opacity: 0;
+    transform: translateY(14px) rotate(-1.5deg);
+  }
+}
+.unseal {
+  animation: unseal 0.5s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
